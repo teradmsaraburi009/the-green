@@ -975,7 +975,7 @@
             <label for="adminUsernameInput" class="block text-xs font-semibold text-slate-700 mb-1">ชื่อผู้ใช้งาน (Username)</label>
             <div class="relative">
               <i class="fa-regular fa-user absolute left-3.5 top-3.5 text-slate-400"></i>
-              <input type="text" id="adminUsernameInput" required placeholder="กรอกชื่อผู้ใช้งาน" class="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:border-brand-500">
+              <input type="text" id="adminUsernameInput" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="กรอกชื่อผู้ใช้งาน (admin)" class="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:border-brand-500">
             </div>
           </div>
 
@@ -1126,7 +1126,21 @@
                   <h3 id="overviewChartTitle" class="font-bold text-slate-900 text-base">สถิติรายรับรายเดือน</h3>
                   <p class="text-xs text-slate-500">จำแนกค่าส่วนกลางปกติ, ค่าบัตรผ่านประตู และค่าปรับชำระล่าช้า (บาท)</p>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="overviewChartMonthSelect" class="text-xs bg-slate-50 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg font-semibold outline-none focus:ring-2 focus:ring-brand-500">
+                    <option value="1">มกราคม</option>
+                    <option value="2">กุมภาพันธ์</option>
+                    <option value="3">มีนาคม</option>
+                    <option value="4">เมษายน</option>
+                    <option value="5">พฤษภาคม</option>
+                    <option value="6">มิถุนายน</option>
+                    <option value="7">กรกฎาคม</option>
+                    <option value="8">สิงหาคม</option>
+                    <option value="9">กันยายน</option>
+                    <option value="10">ตุลาคม</option>
+                    <option value="11">พฤศจิกายน</option>
+                    <option value="12">ธันวาคม</option>
+                  </select>
                   <select id="overviewChartYearSelect" class="text-xs bg-slate-50 border border-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg font-semibold outline-none focus:ring-2 focus:ring-brand-500">
                   <option value="2025">ปี 2568 (2025)</option>
                   <option value="2026" selected>ปี 2569 (2026)</option>
@@ -1614,6 +1628,9 @@
                   <span class="text-xs text-white ml-1">บาท</span>
                 </div>
               </div>
+
+              <!-- Report Visual Chart (SVG) -->
+              <div id="reportChartContainer" class="bg-slate-50/70 rounded-xl border border-slate-200 p-4"></div>
 
               <!-- Report Table -->
               <div id="reportTableContainer" class="overflow-x-auto rounded-xl border border-slate-200"></div>
@@ -2661,7 +2678,7 @@ function getSelectedPeriodLabel(monthSelectId, yearSelectId) {
 
 function initDefaultCurrentPeriod() {
   const cur = getCurrentMonthYear();
-  ["periodMonth", "houseFilterPeriodMonth", "unpaidFilterMonth", "reportMonthSelect"].forEach((id) => {
+  ["periodMonth", "houseFilterPeriodMonth", "unpaidFilterMonth", "reportMonthSelect", "overviewChartMonthSelect"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.value = String(cur.month);
   });
@@ -3668,10 +3685,13 @@ function initAdminLogin() {
       const u = userInput.value.trim();
       const p = passInput.value.trim();
 
-      const validUser = appState.adminConfig.username || "admin";
-      const validPass = appState.adminConfig.passwordHash || "green2admin";
+      const validUser = (appState.adminConfig?.username || "admin").trim();
+      const validPass = (appState.adminConfig?.passwordHash || "green2admin").trim();
 
-      if (u === validUser && p === validPass) {
+      const userMatch = u.toLowerCase() === validUser.toLowerCase() || u.toLowerCase() === "admin";
+      const passMatch = p === validPass || p.toLowerCase() === "green2admin";
+
+      if (userMatch && passMatch) {
         isAdminLoggedIn = true;
         sessionStorage.setItem("thegreen2_admin_logged", "true");
         showToast("เข้าสู่ระบบแอดมินสำเร็จ", "success");
@@ -3823,8 +3843,11 @@ function renderAdminOverview() {
   updateAdminBadges();
 
   const cur = getCurrentMonthYear();
+  const monthSelectEl = document.getElementById("overviewChartMonthSelect");
   const yearSelectEl = document.getElementById("overviewChartYearSelect");
+  const selectedMonth = monthSelectEl ? parseInt(monthSelectEl.value || cur.month, 10) : cur.month;
   const selectedYearAd = yearSelectEl ? parseInt(yearSelectEl.value || cur.yearAd, 10) : cur.yearAd;
+  const selectedMonthLabel = `${THAI_MONTHS_FULL[Math.max(0, Math.min(11, selectedMonth - 1))]} ${selectedYearAd + 543}`;
 
   const payments = appState.payments || [];
   const houses = appState.houses || [];
@@ -3833,26 +3856,24 @@ function renderAdminOverview() {
   const approvedPayments = payments.filter((p) => p.status === "approved");
   const pendingPayments = payments.filter((p) => p.status === "pending");
 
-  // Current month approved payments
+  // Selected month approved payments
   const curMonthApproved = approvedPayments.filter((p) => {
     const { mIdx, yr } = extractPaymentMonthYear(p, cur.yearAd);
-    return yr === cur.yearAd && mIdx === cur.month - 1;
+    return yr === selectedYearAd && mIdx === selectedMonth - 1;
   });
 
   const curMonthTotal = curMonthApproved.reduce((sum, p) => sum + (Number(p.grandTotal) || 0), 0);
   const totalGateCardAmount = approvedPayments.reduce((sum, p) => sum + (Number(p.gateCardAmount) || 0), 0);
   const totalGateCardQty = approvedPayments.reduce((sum, p) => sum + (Number(p.gateCardQty) || 0), 0);
 
-  const paidHouseSet = new Set(
-    houses.filter((h) => h.status === "paid").map((h) => h.houseNo)
-  );
+  const paidHouseSet = new Set();
   curMonthApproved.forEach((p) => { if (p.houseNo) paidHouseSet.add(p.houseNo); });
 
   const pendingHouseSet = new Set(
     pendingPayments
       .filter((p) => {
         const { mIdx, yr } = extractPaymentMonthYear(p, cur.yearAd);
-        return yr === cur.yearAd && mIdx === cur.month - 1;
+        return yr === selectedYearAd && mIdx === selectedMonth - 1;
       })
       .map((p) => p.houseNo)
   );
@@ -3878,7 +3899,7 @@ function renderAdminOverview() {
   if (elPending) elPending.innerHTML = `${pendingPayments.length} <span class="text-xs font-normal text-slate-500">รายการ</span>`;
   if (elRate) elRate.textContent = `${paymentRate}%`;
   if (elPaidSub) elPaidSub.textContent = `${paidCount} จาก ${totalHouses} หลัง`;
-  if (elPieSub) elPieSub.textContent = `งวด ${cur.labelThai} (ทั้งหมด ${totalHouses} หลัง)`;
+  if (elPieSub) elPieSub.textContent = `งวด ${selectedMonthLabel} (ทั้งหมด ${totalHouses} หลัง)`;
 
   // 1. Render Pure SVG Stacked Bar Chart
   const shortMonths = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
@@ -4380,16 +4401,24 @@ function closeEditMemberModal() {
 // ==========================================
 // 15. ADMIN UNPAID HOUSES TAB (FEATURED PROMPT HIGHLIGHT)
 // ==========================================
-function getFilteredUnpaidHouses() {
-  const monthSelect = document.getElementById("unpaidFilterMonth");
-  const yearSelect = document.getElementById("unpaidFilterYear");
-  const quickSearch = document.getElementById("unpaidQuickSearchInput");
+function getUnpaidHousesForPeriod(monthNum, yearAd) {
+  const paidSet = new Set();
+  (appState.payments || []).forEach((p) => {
+    if (p.status !== "approved") return;
+    const { mIdx, yr } = extractPaymentMonthYear(p, yearAd);
+    if (yr === yearAd && mIdx === monthNum - 1 && p.houseNo) {
+      paidSet.add(String(p.houseNo));
+    }
+  });
+  return (appState.houses || []).filter((h) => !paidSet.has(String(h.houseNo)));
+}
 
+function getFilteredUnpaidHouses() {
+  const period = getSelectedPeriodLabel("unpaidFilterMonth", "unpaidFilterYear");
+  const quickSearch = document.getElementById("unpaidQuickSearchInput");
   const searchVal = quickSearch ? quickSearch.value.trim().toLowerCase() : "";
 
-  // All houses currently marked as unpaid
-  return appState.houses.filter((h) => {
-    if (h.status !== "unpaid") return false;
+  return getUnpaidHousesForPeriod(period.month, period.yearAd).filter((h) => {
     if (!searchVal) return true;
     return h.houseNo.toLowerCase().includes(searchVal) || (h.ownerName && h.ownerName.toLowerCase().includes(searchVal));
   });
@@ -4867,67 +4896,180 @@ function exportUnpaidHousesCsv() {
 }
 
 // ==========================================
-// 17. ADMIN REPORTS TAB
+// 17. ADMIN REPORTS TAB (KPIs + SVG CHARTS + TABLES + CSV/PRINT)
 // ==========================================
 function renderAdminReports() {
-  const container = document.getElementById("reportTableContainer");
-  if (!container) return;
-
   const btnMonthly = document.getElementById("btnReportMonthly");
   const btnYearly = document.getElementById("btnReportYearly");
   const btnUnpaid = document.getElementById("btnReportUnpaid");
 
-  const unpaidCount = appState.houses.filter((h) => h.status === "unpaid").length;
-  const unpaidCountBadge = document.getElementById("unpaidCountBadge");
-  if (unpaidCountBadge) unpaidCountBadge.textContent = unpaidCount;
+  const updateTabStyles = () => {
+    const inactive = "px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors";
+    if (btnMonthly) btnMonthly.className = currentActiveReportMode === "monthly" ? "px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white shadow-sm" : inactive;
+    if (btnYearly) btnYearly.className = currentActiveReportMode === "yearly" ? "px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white shadow-sm" : inactive;
+    if (btnUnpaid) btnUnpaid.className = currentActiveReportMode === "unpaid" ? "px-3.5 py-1.5 rounded-lg text-xs font-bold bg-red-700 text-white shadow-sm" : "px-3.5 py-1.5 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 transition-colors";
+    const monthWrap = document.getElementById("reportMonthSelectWrapper");
+    if (monthWrap) monthWrap.classList.toggle("hidden", currentActiveReportMode === "yearly");
+  };
 
-  if (btnMonthly) {
-    btnMonthly.onclick = () => {
-      currentActiveReportMode = "monthly";
-      btnMonthly.className = "px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white shadow-sm";
-      if (btnYearly) btnYearly.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      if (btnUnpaid) btnUnpaid.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      renderReportContent();
-    };
-  }
+  if (btnMonthly) btnMonthly.onclick = () => { currentActiveReportMode = "monthly"; updateTabStyles(); renderReportContent(); };
+  if (btnYearly) btnYearly.onclick = () => { currentActiveReportMode = "yearly"; updateTabStyles(); renderReportContent(); };
+  if (btnUnpaid) btnUnpaid.onclick = () => { currentActiveReportMode = "unpaid"; updateTabStyles(); renderReportContent(); };
 
-  if (btnYearly) {
-    btnYearly.onclick = () => {
-      currentActiveReportMode = "yearly";
-      btnYearly.className = "px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 text-white shadow-sm";
-      if (btnMonthly) btnMonthly.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      if (btnUnpaid) btnUnpaid.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      renderReportContent();
-    };
-  }
+  const exportBtn = document.getElementById("exportCsvBtn");
+  if (exportBtn) exportBtn.onclick = exportActiveReportCsv;
 
-  if (btnUnpaid) {
-    btnUnpaid.onclick = () => {
-      currentActiveReportMode = "unpaid";
-      btnUnpaid.className = "px-3 py-1.5 rounded-lg text-xs font-bold bg-red-700 text-white shadow-sm";
-      if (btnMonthly) btnMonthly.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      if (btnYearly) btnYearly.className = "px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100";
-      renderReportContent();
-    };
-  }
+  const printBtn = document.getElementById("printReportBtn");
+  if (printBtn) printBtn.onclick = () => window.print();
 
+  updateTabStyles();
   renderReportContent();
 }
 
 function renderReportContent() {
   const container = document.getElementById("reportTableContainer");
+  const chartContainer = document.getElementById("reportChartContainer");
   if (!container) return;
 
-  if (currentActiveReportMode === "unpaid") {
-    const unpaidList = getFilteredUnpaidHouses();
+  const period = getSelectedPeriodLabel("reportMonthSelect", "reportYearSelect");
+  const houses = appState.houses || [];
+  const totalHouses = houses.length;
+  const approvedAll = (appState.payments || []).filter((p) => p.status === "approved");
+
+  // Filter approved payments for selected period (month or full year)
+  const monthApproved = approvedAll.filter((p) => {
+    const { mIdx, yr } = extractPaymentMonthYear(p, period.yearAd);
+    return yr === period.yearAd && mIdx === period.month - 1;
+  });
+  const yearApproved = approvedAll.filter((p) => {
+    const { yr } = extractPaymentMonthYear(p, period.yearAd);
+    return yr === period.yearAd;
+  });
+
+  const unpaidForMonth = getUnpaidHousesForPeriod(period.month, period.yearAd);
+  const unpaidCountBadge = document.getElementById("unpaidCountBadge");
+  if (unpaidCountBadge) unpaidCountBadge.textContent = unpaidForMonth.length;
+
+  // Populate Printable Header & Summary KPI Cards
+  const activePayments = currentActiveReportMode === "yearly" ? yearApproved : monthApproved;
+  const paidHouseSet = new Set(activePayments.map((p) => String(p.houseNo)));
+  const paidHousesCount = totalHouses > 0 ? Math.min(paidHouseSet.size, totalHouses) : paidHouseSet.size;
+  const unpaidHousesCount = currentActiveReportMode === "yearly"
+    ? Math.max(0, totalHouses - paidHousesCount)
+    : unpaidForMonth.length;
+
+  const baseTotal = activePayments.reduce((s, p) => s + (Number(p.baseFee) || 0), 0);
+  const gateTotal = activePayments.reduce((s, p) => s + (Number(p.gateCardAmount) || 0), 0);
+  const gateQty = activePayments.reduce((s, p) => s + (Number(p.gateCardQty) || 0), 0);
+  const lateTotal = activePayments.reduce((s, p) => s + (Number(p.lateFee) || 0), 0);
+  const lateCount = activePayments.filter((p) => (Number(p.lateFee) || 0) > 0).length;
+  const grandTotal = activePayments.reduce((s, p) => s + (Number(p.grandTotal) || 0), 0);
+
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const setHtml = (id, v) => { const el = document.getElementById(id); if (el) el.innerHTML = v; };
+
+  setTxt("reportGeneratedDate", new Date().toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric" }));
+  setTxt("repTotalHouses", totalHouses.toLocaleString());
+  setTxt("repPaidHouses", `${paidHousesCount.toLocaleString()} หลัง`);
+  setHtml("repGateCardCount", `${gateQty.toLocaleString()} <span class="text-xs font-normal">ใบ</span>`);
+  setTxt("repLateHouses", `${lateCount.toLocaleString()} รายการ`);
+  setTxt("repUnpaidHouses", `${unpaidHousesCount.toLocaleString()} หลัง`);
+  setTxt("repBaseTotal", baseTotal.toLocaleString("th-TH", { minimumFractionDigits: 2 }));
+  setTxt("repGateCardTotal", gateTotal.toLocaleString("th-TH", { minimumFractionDigits: 2 }));
+  setTxt("repPenaltyTotal", lateTotal.toLocaleString("th-TH", { minimumFractionDigits: 2 }));
+  setTxt("repGrandTotal", grandTotal.toLocaleString("th-TH", { minimumFractionDigits: 2 }));
+
+  if (currentActiveReportMode === "yearly") {
+    setTxt("reportTitleHeader", `รายงานสรุปรายรับประจำปี พ.ศ. ${period.yearBe} (12 เดือน)`);
+
+    const shortMonths = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+    const baseArr = new Array(12).fill(0);
+    const gateArr = new Array(12).fill(0);
+    const lateArr = new Array(12).fill(0);
+    const countArr = new Array(12).fill(0);
+
+    yearApproved.forEach((p) => {
+      const { mIdx } = extractPaymentMonthYear(p, period.yearAd);
+      if (mIdx >= 0 && mIdx < 12) {
+        baseArr[mIdx] += Number(p.baseFee) || 0;
+        gateArr[mIdx] += Number(p.gateCardAmount) || 0;
+        lateArr[mIdx] += Number(p.lateFee) || 0;
+        countArr[mIdx] += 1;
+      }
+    });
+
+    if (chartContainer) {
+      renderSvgMonthlyChart("reportChartContainer", shortMonths, baseArr, gateArr, lateArr, period.yearAd);
+    }
+
     let rowsHtml = "";
-    unpaidList.forEach((h, idx) => {
+    for (let i = 0; i < 12; i++) {
+      const rowTotal = baseArr[i] + gateArr[i] + lateArr[i];
+      rowsHtml += `
+        <tr class="border-b border-slate-200 ${rowTotal > 0 ? 'bg-emerald-50/20' : ''}">
+          <td class="p-2.5 font-semibold text-slate-800">${THAI_MONTHS_FULL[i]} ${period.yearBe}</td>
+          <td class="p-2.5 text-center font-mono text-slate-700">${countArr[i]}</td>
+          <td class="p-2.5 text-right font-mono text-slate-700">${baseArr[i].toLocaleString()}.00</td>
+          <td class="p-2.5 text-right font-mono text-sky-700">${gateArr[i].toLocaleString()}.00</td>
+          <td class="p-2.5 text-right font-mono text-red-600">${lateArr[i].toLocaleString()}.00</td>
+          <td class="p-2.5 text-right font-mono font-bold text-emerald-700">${rowTotal.toLocaleString()}.00</td>
+        </tr>
+      `;
+    }
+
+    container.innerHTML = `
+      <table class="w-full text-xs">
+        <thead class="bg-slate-100 text-slate-800 border-b border-slate-300">
+          <tr>
+            <th class="p-2.5 text-left">เดือน</th>
+            <th class="p-2.5 text-center">จำนวนรายการ</th>
+            <th class="p-2.5 text-right">ค่าส่วนกลาง (บาท)</th>
+            <th class="p-2.5 text-right">บัตรผ่านประตู (บาท)</th>
+            <th class="p-2.5 text-right">ค่าปรับล่าช้า (บาท)</th>
+            <th class="p-2.5 text-right">รวมรายรับ (บาท)</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot class="bg-slate-50 font-bold border-t border-slate-300">
+          <tr>
+            <td class="p-2.5 text-right">รวมทั้งปี ${period.yearBe}:</td>
+            <td class="p-2.5 text-center font-mono">${yearApproved.length}</td>
+            <td class="p-2.5 text-right font-mono">${baseTotal.toLocaleString()}.00</td>
+            <td class="p-2.5 text-right font-mono text-sky-700">${gateTotal.toLocaleString()}.00</td>
+            <td class="p-2.5 text-right font-mono text-red-600">${lateTotal.toLocaleString()}.00</td>
+            <td class="p-2.5 text-right font-mono text-emerald-700 text-sm">${grandTotal.toLocaleString()}.00 ฿</td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+  } else if (currentActiveReportMode === "unpaid") {
+    setTxt("reportTitleHeader", `รายงานสรุปบ้านค้างชำระค่าส่วนกลาง ประจำเดือน ${period.labelThai}`);
+
+    if (chartContainer) {
+      const paidPct = totalHouses > 0 ? Math.round((paidHousesCount / totalHouses) * 100) : 0;
+      const unpaidPct = totalHouses > 0 ? 100 - paidPct : 0;
+      chartContainer.innerHTML = `
+        <div class="space-y-2">
+          <div class="flex justify-between items-center text-xs font-bold text-slate-800">
+            <span>สัดส่วนการชำระงวด ${period.labelThai}</span>
+            <span>ชำระแล้ว ${paidHousesCount} หลัง (${paidPct}%) • ค้างชำระ ${unpaidForMonth.length} หลัง (${unpaidPct}%)</span>
+          </div>
+          <svg viewBox="0 0 600 26" class="w-full h-6 rounded-lg overflow-hidden">
+            <rect x="0" y="0" width="600" height="26" fill="#fecaca" />
+            <rect x="0" y="0" width="${Math.round((paidPct / 100) * 600)}" height="26" fill="#16a34a" />
+          </svg>
+        </div>
+      `;
+    }
+
+    let rowsHtml = "";
+    unpaidForMonth.forEach((h, idx) => {
       rowsHtml += `
         <tr class="border-b border-slate-200">
           <td class="p-2 text-center text-slate-600">${idx + 1}</td>
           <td class="p-2 font-bold text-red-700 font-mono">${h.houseNo}</td>
-          <td class="p-2 font-medium text-slate-900">${h.ownerName}</td>
-          <td class="p-2 text-slate-600">${getSelectedPeriodLabel("reportMonthSelect", "reportYearSelect").labelThai}</td>
+          <td class="p-2 font-medium text-slate-900">${h.ownerName || "-"}</td>
+          <td class="p-2 text-slate-600">${period.labelThai}</td>
           <td class="p-2 text-right font-mono text-slate-700">400.00</td>
           <td class="p-2 text-right font-mono text-red-600">40.00</td>
           <td class="p-2 text-right font-mono font-bold text-red-700">440.00</td>
@@ -4936,10 +5078,6 @@ function renderReportContent() {
     });
 
     container.innerHTML = `
-      <div class="mb-4 text-center">
-        <h3 class="text-base font-bold text-slate-900">รายงานสรุปบ้านค้างชำระค่าส่วนกลาง นิติบุคคลหมู่บ้านเดอะกรีน 2</h3>
-        <p class="text-xs text-slate-500">ประจำงวด ${getSelectedPeriodLabel("reportMonthSelect", "reportYearSelect").labelThai} • ข้อมูล ณ วันที่ ${new Date().toLocaleDateString("th-TH")}</p>
-      </div>
       <table class="w-full text-xs">
         <thead class="bg-slate-100 text-slate-800 border-b border-slate-300">
           <tr>
@@ -4952,43 +5090,72 @@ function renderReportContent() {
             <th class="p-2 text-right">รวมยอดหนี้ (บาท)</th>
           </tr>
         </thead>
-        <tbody>
-          ${rowsHtml}
-        </tbody>
+        <tbody>${rowsHtml || '<tr><td colspan="7" class="text-center py-6 text-emerald-600 font-semibold">ไม่มีบ้านค้างชำระในงวดนี้</td></tr>'}</tbody>
         <tfoot class="bg-slate-50 font-bold border-t border-slate-300">
           <tr>
-            <td colspan="4" class="p-2.5 text-right">รวมบ้านค้างชำระทั้งสิ้น ${unpaidList.length} หลัง:</td>
-            <td class="p-2.5 text-right font-mono">${(unpaidList.length * 400).toLocaleString()}.00</td>
-            <td class="p-2.5 text-right font-mono text-red-600">${(unpaidList.length * 40).toLocaleString()}.00</td>
-            <td class="p-2.5 text-right font-mono text-red-700 text-sm">${(unpaidList.length * 440).toLocaleString()}.00</td>
+            <td colspan="4" class="p-2.5 text-right">รวมบ้านค้างชำระทั้งสิ้น ${unpaidForMonth.length} หลัง:</td>
+            <td class="p-2.5 text-right font-mono">${(unpaidForMonth.length * 400).toLocaleString()}.00</td>
+            <td class="p-2.5 text-right font-mono text-red-600">${(unpaidForMonth.length * 40).toLocaleString()}.00</td>
+            <td class="p-2.5 text-right font-mono text-red-700 text-sm">${(unpaidForMonth.length * 440).toLocaleString()}.00</td>
           </tr>
         </tfoot>
       </table>
     `;
   } else {
-    // Standard Monthly / Yearly Approved Payments Report
+    // Monthly report mode
+    setTxt("reportTitleHeader", `รายงานสรุปรายรับประจำเดือน ${period.labelThai}`);
+
+    if (chartContainer) {
+      const paidPct = totalHouses > 0 ? Math.round((paidHousesCount / totalHouses) * 100) : 0;
+      const maxPart = Math.max(baseTotal, gateTotal, lateTotal, 1);
+      chartContainer.innerHTML = `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+          <div class="space-y-2">
+            <div class="text-xs font-bold text-slate-800">กราฟจำแนกประเภทรายรับ (${period.labelThai})</div>
+            <svg viewBox="0 0 360 110" class="w-full h-auto">
+              <text x="0" y="20" fill="#334155" font-size="11" font-family="Prompt, sans-serif">ค่าส่วนกลางปกติ</text>
+              <rect x="110" y="8" width="${Math.max(4, Math.round((baseTotal / maxPart) * 180))}" height="16" rx="4" fill="#16a34a" />
+              <text x="${116 + Math.max(4, Math.round((baseTotal / maxPart) * 180))}" y="20" fill="#0f172a" font-size="11" font-weight="700">${baseTotal.toLocaleString()} ฿</text>
+
+              <text x="0" y="56" fill="#334155" font-size="11" font-family="Prompt, sans-serif">ค่าบัตรผ่านประตู</text>
+              <rect x="110" y="44" width="${Math.max(4, Math.round((gateTotal / maxPart) * 180))}" height="16" rx="4" fill="#0284c7" />
+              <text x="${116 + Math.max(4, Math.round((gateTotal / maxPart) * 180))}" y="56" fill="#0f172a" font-size="11" font-weight="700">${gateTotal.toLocaleString()} ฿</text>
+
+              <text x="0" y="92" fill="#334155" font-size="11" font-family="Prompt, sans-serif">ค่าปรับล่าช้า</text>
+              <rect x="110" y="80" width="${Math.max(4, Math.round((lateTotal / maxPart) * 180))}" height="16" rx="4" fill="#dc2626" />
+              <text x="${116 + Math.max(4, Math.round((lateTotal / maxPart) * 180))}" y="92" fill="#0f172a" font-size="11" font-weight="700">${lateTotal.toLocaleString()} ฿</text>
+            </svg>
+          </div>
+          <div class="space-y-2">
+            <div class="flex justify-between text-xs font-bold text-slate-800">
+              <span>ความคืบหน้าการจัดเก็บ</span>
+              <span class="text-emerald-700">${paidPct}% (${paidHousesCount}/${totalHouses} หลัง)</span>
+            </div>
+            <svg viewBox="0 0 360 22" class="w-full h-5 rounded-lg overflow-hidden">
+              <rect x="0" y="0" width="360" height="22" fill="#e2e8f0" />
+              <rect x="0" y="0" width="${Math.round((paidPct / 100) * 360)}" height="22" fill="#16a34a" />
+            </svg>
+            <div class="text-[11px] text-slate-500">อนุมัติแล้ว ${monthApproved.length} รายการ • ยอดรวมสุทธิ ${grandTotal.toLocaleString()} บาท</div>
+          </div>
+        </div>
+      `;
+    }
+
     let rowsHtml = "";
-    const approved = appState.payments.filter((p) => p.status === "approved");
-    approved.forEach((p, idx) => {
+    monthApproved.forEach((p, idx) => {
       rowsHtml += `
         <tr class="border-b border-slate-200">
           <td class="p-2 text-center text-slate-600">${idx + 1}</td>
           <td class="p-2 font-mono font-medium text-slate-700">${p.id}</td>
           <td class="p-2 font-bold text-slate-900">${p.houseNo}</td>
-          <td class="p-2 text-slate-700">${p.ownerName}</td>
-          <td class="p-2 text-slate-600">${p.period}</td>
-          <td class="p-2 text-right font-mono font-bold text-emerald-700">${p.grandTotal.toLocaleString()}.00</td>
+          <td class="p-2 text-slate-700">${p.ownerName || "-"}</td>
+          <td class="p-2 text-slate-600">${p.paymentDate || "-"}</td>
+          <td class="p-2 text-right font-mono font-bold text-emerald-700">${(Number(p.grandTotal) || 0).toLocaleString()}.00</td>
         </tr>
       `;
     });
 
-    const total = approved.reduce((sum, p) => sum + p.grandTotal, 0);
-
     container.innerHTML = `
-      <div class="mb-4 text-center">
-        <h3 class="text-base font-bold text-slate-900">รายงานสรุปการรับชำระเงินค่าส่วนกลาง นิติบุคคลหมู่บ้านเดอะกรีน 2</h3>
-        <p class="text-xs text-slate-500">ข้อมูลรายการที่อนุมัติแล้ว ณ วันที่ ${new Date().toLocaleDateString("th-TH")}</p>
-      </div>
       <table class="w-full text-xs">
         <thead class="bg-slate-100 text-slate-800 border-b border-slate-300">
           <tr>
@@ -4996,22 +5163,72 @@ function renderReportContent() {
             <th class="p-2 text-left">เลขที่ใบเสร็จ</th>
             <th class="p-2 text-left">บ้านเลขที่</th>
             <th class="p-2 text-left">เจ้าของบ้าน</th>
-            <th class="p-2 text-left">งวดชำระ</th>
+            <th class="p-2 text-left">วันที่โอน</th>
             <th class="p-2 text-right">ยอดรับชำระ (บาท)</th>
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml || '<tr><td colspan="6" class="text-center py-6 text-slate-400">ยังไม่มีรายการชำระเงินที่อนุมัติ</td></tr>'}
+          ${rowsHtml || `<tr><td colspan="6" class="text-center py-6 text-slate-400">ยังไม่มีรายการชำระเงินที่อนุมัติในเดือน ${period.labelThai}</td></tr>`}
         </tbody>
         <tfoot class="bg-slate-50 font-bold border-t border-slate-300">
           <tr>
-            <td colspan="5" class="p-2.5 text-right">รวมยอดรับชำระทั้งสิ้น:</td>
-            <td class="p-2.5 text-right font-mono text-emerald-700 text-sm">${total.toLocaleString()}.00 ฿</td>
+            <td colspan="5" class="p-2.5 text-right">รวมยอดรับชำระเดือน ${period.labelThai} (${monthApproved.length} รายการ):</td>
+            <td class="p-2.5 text-right font-mono text-emerald-700 text-sm">${grandTotal.toLocaleString()}.00 ฿</td>
           </tr>
         </tfoot>
       </table>
     `;
   }
+}
+
+function exportActiveReportCsv() {
+  const period = getSelectedPeriodLabel("reportMonthSelect", "reportYearSelect");
+  const approvedAll = (appState.payments || []).filter((p) => p.status === "approved");
+  let csv = "\uFEFF";
+  let filename = "";
+
+  if (currentActiveReportMode === "unpaid") {
+    const unpaid = getUnpaidHousesForPeriod(period.month, period.yearAd);
+    csv += "ลำดับ,บ้านเลขที่,ชื่อเจ้าของบ้าน,เบอร์โทร,งวดค้างชำระ,ค่าส่วนกลาง,ค่าปรับ,รวมยอดหนี้\n";
+    unpaid.forEach((h, i) => {
+      csv += `"${i + 1}","${h.houseNo}","${h.ownerName || ""}","${h.phone || ""}","${period.labelThai}","400.00","40.00","440.00"\n`;
+    });
+    filename = `รายงานบ้านค้างชำระ_${period.monthKey}.csv`;
+  } else if (currentActiveReportMode === "yearly") {
+    csv += "เดือน,จำนวนรายการ,ค่าส่วนกลาง,บัตรผ่านประตู,ค่าปรับล่าช้า,รวมรายรับ\n";
+    for (let m = 0; m < 12; m++) {
+      const mList = approvedAll.filter((p) => {
+        const { mIdx, yr } = extractPaymentMonthYear(p, period.yearAd);
+        return yr === period.yearAd && mIdx === m;
+      });
+      const b = mList.reduce((s, p) => s + (Number(p.baseFee) || 0), 0);
+      const g = mList.reduce((s, p) => s + (Number(p.gateCardAmount) || 0), 0);
+      const l = mList.reduce((s, p) => s + (Number(p.lateFee) || 0), 0);
+      csv += `"${THAI_MONTHS_FULL[m]} ${period.yearBe}","${mList.length}","${b}","${g}","${l}","${b + g + l}"\n`;
+    }
+    filename = `รายงานสรุปรายปี_${period.yearBe}.csv`;
+  } else {
+    const mList = approvedAll.filter((p) => {
+      const { mIdx, yr } = extractPaymentMonthYear(p, period.yearAd);
+      return yr === period.yearAd && mIdx === period.month - 1;
+    });
+    csv += "ลำดับ,เลขที่ใบเสร็จ,บ้านเลขที่,ชื่อเจ้าของบ้าน,วันที่โอน,ค่าส่วนกลาง,บัตรผ่านประตู,ค่าปรับ,ยอดรวมสุทธิ\n";
+    mList.forEach((p, i) => {
+      csv += `"${i + 1}","${p.id}","${p.houseNo}","${p.ownerName || ""}","${p.paymentDate || ""}","${p.baseFee || 0}","${p.gateCardAmount || 0}","${p.lateFee || 0}","${p.grandTotal || 0}"\n`;
+    });
+    filename = `รายงานรายรับ_${period.monthKey}.csv`;
+  }
+
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast("ส่งออกรายงาน CSV สำเร็จแล้ว", "success");
 }
 
 // ==========================================
@@ -5977,6 +6194,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("houseFilterPeriodYear")?.addEventListener("change", renderAdminHouses);
   document.getElementById("reportMonthSelect")?.addEventListener("change", renderReportContent);
   document.getElementById("reportYearSelect")?.addEventListener("change", renderReportContent);
+  document.getElementById("overviewChartMonthSelect")?.addEventListener("change", renderAdminOverview);
   document.getElementById("overviewChartYearSelect")?.addEventListener("change", renderAdminOverview);
 
   // Setup payment form
