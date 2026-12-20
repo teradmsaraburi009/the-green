@@ -2643,7 +2643,9 @@ const DEFAULT_STATE = {
     villageName: "นิติบุคคลหมู่บ้านจัดสรร เดอะกรีน 2",
     developerName: "นายศุภฤกษ์ เรืองไทย"
   },
-  currentActiveSlide: 0
+  currentActiveSlide: 0,
+  housesDirty: false,
+  lastHouseEditAt: 0
 };
 
 const THAI_MONTHS_FULL = [
@@ -4168,6 +4170,7 @@ async function approveSlip(paymentId) {
     house.outstandingMonths = [];
   }
 
+  markHousesDirty();
   await saveStateToStorage();
   closeSlipModal();
   updateAdminBadges();
@@ -4353,34 +4356,52 @@ function setupEditMemberFormSubmit() {
       showToast(`เพิ่มบ้านเลขที่ ${newHouseNo} สำเร็จ`, "success");
     }
 
+    markHousesDirty();
     await saveStateToStorage();
     closeEditMemberModal();
     populateHouseDropdowns();
     renderAdminHouses();
     renderAdminUnpaid();
     updateAdminBadges();
-    syncHousesToGoogleAppsScript();
+    await syncHousesToGoogleAppsScript();
   };
+}
+
+function markHousesDirty() {
+  appState.housesDirty = true;
+  appState.lastHouseEditAt = Date.now();
 }
 
 async function syncHousesToGoogleAppsScript() {
   const scriptUrl = appState.adminConfig?.cloudScriptUrl;
-  if (!scriptUrl) return;
-  try {
-    await fetch(scriptUrl, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "saveHouses", houses: appState.houses })
-    });
-  } catch (err) {
-    console.warn("Houses cloud sync error:", err);
+  if (!scriptUrl || !navigator.onLine) {
+    updateCloudHeaderStatus("รอซิงค์ (ออฟไลน์)", false);
+    return false;
+  }
+
+  updateCloudHeaderStatus("กำลังบันทึกรายชื่อบ้าน...", true);
+  const ok = await postToCloud({
+    action: "saveHouses",
+    houses: appState.houses
+  });
+
+  if (ok) {
+    appState.housesDirty = false;
+    await saveStateToStorage();
+    const now = new Date();
+    updateCloudHeaderStatus(`ซิงค์แล้ว ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, false);
+    return true;
+  } else {
+    updateCloudHeaderStatus("รอซิงค์รายชื่อบ้าน", false);
+    showToast("บันทึกในเครื่องแล้ว (รอซิงค์ขึ้น Google Sheets เมื่อเชื่อมต่อได้)", "warning");
+    return false;
   }
 }
 
 async function deleteHouseRecord(houseNo) {
   if (!confirm(`ยืนยันการลบบ้านเลขที่ ${houseNo} ออกจากทะเบียน?`)) return;
   appState.houses = appState.houses.filter((h) => h.houseNo !== houseNo);
+  markHousesDirty();
   await saveStateToStorage();
   populateHouseDropdowns();
   renderAdminHouses();
@@ -5409,12 +5430,13 @@ function initAdminSettingsForms() {
         }
       }
 
+      if (addedCount > 0) markHousesDirty();
       await saveStateToStorage();
       populateHouseDropdowns();
       renderAdminHouses();
       renderAdminUnpaid();
       updateAdminBadges();
-      syncHousesToGoogleAppsScript();
+      if (addedCount > 0) await syncHousesToGoogleAppsScript();
 
       if (addedCount > 0) {
         showToast(`สร้างเลขที่บ้านอัตโนมัติเพิ่ม ${addedCount} หลัง (${prefix}${startNum} - ${prefix}${endNum}) สำเร็จ`, "success");
@@ -5541,6 +5563,19 @@ async function fetchCloudData(silent = true) {
   const scriptUrl = appState.adminConfig?.cloudScriptUrl;
   if (!scriptUrl || !navigator.onLine || isCloudSyncing) return false;
 
+  // Don't interrupt user while editing a member/house in the modal
+  const editModal = document.getElementById("editMemberModal");
+  if (silent && editModal && !editModal.classList.contains("hidden")) {
+    return false;
+  }
+
+  // If there are unsynced local house changes, push them to Google Sheets FIRST
+  // so auto-pull NEVER overwrites and deletes newly entered houses/names!
+  if (appState.housesDirty) {
+    const pushed = await syncHousesToGoogleAppsScript();
+    if (!pushed && silent) return false;
+  }
+
   isCloudSyncing = true;
   updateCloudHeaderStatus("กำลังซิงค์...", true);
 
@@ -5558,7 +5593,9 @@ async function fetchCloudData(silent = true) {
         appState.payments = data.payments.map(normalizeCloudPayment);
       }
 
-      if (Array.isArray(data.houses)) {
+      const recentlyEditedHouses = (Date.now() - (appState.lastHouseEditAt || 0)) < 20000;
+      const shouldKeepLocalHouses = appState.housesDirty || recentlyEditedHouses || (Array.isArray(data.houses) && data.houses.length === 0 && (appState.houses || []).length > 0);
+      if (Array.isArray(data.houses) && !shouldKeepLocalHouses) {
         const approvedHouseSet = new Set(
           appState.payments.filter((p) => p.status === "approved").map((p) => p.houseNo)
         );
@@ -5678,6 +5715,8 @@ async function syncAllToCloud(silent = false) {
     newsSlides: prepareNewsSlidesForCloud(appState.newsSlides)
   });
   if (ok) {
+    appState.housesDirty = false;
+    await saveStateToStorage();
     const now = new Date();
     updateCloudHeaderStatus(`ซิงค์แล้ว ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, false);
     if (!silent) showToast("อัปโหลดข้อมูลทั้งหมดขึ้น Google Sheets สำเร็จ", "success");
@@ -6387,6 +6426,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("confirmClearMemberNamesOnlyBtn")?.addEventListener("click", async () => {
     appState.houses.forEach((h) => { h.ownerName = ""; h.phone = ""; });
+    markHousesDirty();
     await saveStateToStorage();
     populateHouseDropdowns();
     renderAdminHouses();
