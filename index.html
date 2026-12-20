@@ -3746,11 +3746,15 @@ function calculatePaymentTotal() {
     }
   }
 
-  // Generate Dynamic PromptPay QR Code
-  const qrTarget = (appState.adminConfig && appState.adminConfig.promptPayId) || "0988258245";
-  if (typeof generatePromptPayPayload === "function" && typeof renderQrToElement === "function") {
-    const emvcoPayload = generatePromptPayPayload(qrTarget, grandTotal);
-    renderQrToElement("dynamicQrCanvasWrapper", emvcoPayload, 180);
+  // Show custom uploaded QR image if configured; otherwise generate Dynamic PromptPay QR
+  applyQrDisplayState();
+  const hasCustomQr = !!(appState.adminConfig && appState.adminConfig.customQrUrl);
+  if (!hasCustomQr) {
+    const qrTarget = (appState.adminConfig && appState.adminConfig.promptPayId) || "0988258245";
+    if (typeof generatePromptPayPayload === "function" && typeof renderQrToElement === "function") {
+      const emvcoPayload = generatePromptPayPayload(qrTarget, grandTotal);
+      renderQrToElement("dynamicQrCanvasWrapper", emvcoPayload, 180);
+    }
   }
 }
 
@@ -5672,11 +5676,52 @@ function exportActiveReportCsv() {
 // ==========================================
 let isCloudSyncing = false;
 
+function applyQrDisplayState() {
+  const cfg = (appState && appState.adminConfig) || {};
+  const customQr = cfg.customQrUrl || "";
+
+  // Resident payment page QR display
+  const dynContainer = document.getElementById("dynamicQrContainer");
+  const custContainer = document.getElementById("customQrContainer");
+  const custImg = document.getElementById("customQrImg");
+  if (customQr) {
+    if (dynContainer) dynContainer.classList.add("hidden");
+    if (custContainer) custContainer.classList.remove("hidden");
+    if (custImg && custImg.src !== customQr) custImg.src = customQr;
+  } else {
+    if (dynContainer) dynContainer.classList.remove("hidden");
+    if (custContainer) custContainer.classList.add("hidden");
+    if (custImg) custImg.src = "";
+  }
+
+  // Admin settings preview & PromptPay ID input
+  const ppInput = document.getElementById("promptPayIdInput");
+  if (ppInput && document.activeElement !== ppInput) {
+    ppInput.value = cfg.promptPayId || "0988258245";
+  }
+  const prevImg = document.getElementById("settingsQrPreviewImg");
+  const placeholder = document.getElementById("settingsQrPlaceholder");
+  if (customQr) {
+    if (prevImg) {
+      prevImg.src = customQr;
+      prevImg.classList.remove("hidden");
+    }
+    if (placeholder) placeholder.classList.add("hidden");
+  } else {
+    if (prevImg) {
+      prevImg.src = "";
+      prevImg.classList.add("hidden");
+    }
+    if (placeholder) placeholder.classList.remove("hidden");
+  }
+}
+
 function renderAdminSettings() {
   const urlInput = document.getElementById("cloudScriptUrlInput");
   if (urlInput) {
     urlInput.value = appState.adminConfig.cloudScriptUrl || "";
   }
+  applyQrDisplayState();
   renderAdminNewsSlides();
 }
 
@@ -5727,6 +5772,97 @@ async function deleteNewsSlide(idx) {
 }
 
 function initAdminSettingsForms() {
+  // 0. PromptPay ID & Custom QR Code Image Upload
+  const savePromptPayForm = document.getElementById("savePromptPayForm");
+  if (savePromptPayForm) {
+    savePromptPayForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const ppInput = document.getElementById("promptPayIdInput");
+      const rawVal = ppInput ? ppInput.value.replace(/[^0-9]/g, "").trim() : "";
+      if (!rawVal || (rawVal.length !== 10 && rawVal.length !== 13 && rawVal.length !== 15)) {
+        showToast("กรุณากรอกหมายเลขพร้อมเพย์ที่ถูกต้อง (10 หลัก หรือ 13 หลัก)", "warning");
+        return;
+      }
+      if (!appState.adminConfig) appState.adminConfig = {};
+      appState.adminConfig.promptPayId = rawVal;
+      await saveStateToStorage();
+      applyQrDisplayState();
+      calculatePaymentTotal();
+      showToast("บันทึกหมายเลขพร้อมเพย์เรียบร้อยแล้ว", "success");
+    };
+  }
+
+  const triggerQrUploadBtn = document.getElementById("triggerQrUploadBtn");
+  const qrUploadInput = document.getElementById("qrUploadInput");
+  const removeCustomQrBtn = document.getElementById("removeCustomQrBtn");
+
+  if (triggerQrUploadBtn && qrUploadInput) {
+    triggerQrUploadBtn.onclick = () => {
+      qrUploadInput.click();
+    };
+  }
+
+  if (qrUploadInput) {
+    qrUploadInput.onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type || !file.type.startsWith("image/")) {
+        showToast("กรุณาเลือกไฟล์รูปภาพ QR Code เท่านั้น (PNG / JPG)", "warning");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = async () => {
+          // Keep QR crisp & scannable while keeping storage compact
+          const canvas = document.createElement("canvas");
+          let w = img.width;
+          let h = img.height;
+          const maxDim = 900;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+
+          if (!appState.adminConfig) appState.adminConfig = {};
+          appState.adminConfig.customQrUrl = dataUrl;
+          await saveStateToStorage();
+          applyQrDisplayState();
+          qrUploadInput.value = "";
+          showToast("เปลี่ยนรูปภาพ QR Code บัญชีทางการเรียบร้อยแล้ว", "success");
+        };
+        img.onerror = () => {
+          showToast("ไม่สามารถอ่านไฟล์รูปภาพนี้ได้ กรุณาลองไฟล์อื่น", "error");
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+
+  if (removeCustomQrBtn) {
+    removeCustomQrBtn.onclick = async () => {
+      if (!appState.adminConfig) appState.adminConfig = {};
+      appState.adminConfig.customQrUrl = "";
+      await saveStateToStorage();
+      applyQrDisplayState();
+      calculatePaymentTotal();
+      showToast("รีเซ็ตกลับไปใช้ QR พร้อมเพย์ระบุยอดอัตโนมัติแล้ว", "info");
+    };
+  }
+
   // 1. Add News Slide Form
   const addSlideForm = document.getElementById("addNewsSlideForm");
   if (addSlideForm) {
