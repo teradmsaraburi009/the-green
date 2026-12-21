@@ -3485,39 +3485,71 @@ function initPaymentForm() {
   const previewImg = document.getElementById("previewImg");
   const removeSlipBtn = document.getElementById("removeSlipBtn");
 
+  function compressSlipToCloudSafe(img, maxChars = 44000) {
+    const attempts = [
+      { maxDim: 760, q: 0.70 },
+      { maxDim: 680, q: 0.62 },
+      { maxDim: 600, q: 0.55 },
+      { maxDim: 520, q: 0.48 },
+      { maxDim: 460, q: 0.42 },
+      { maxDim: 400, q: 0.36 },
+      { maxDim: 340, q: 0.30 }
+    ];
+    let bestDataUrl = "";
+    for (const step of attempts) {
+      const canvas = document.createElement("canvas");
+      let width = img.width;
+      let height = img.height;
+      if (width > step.maxDim || height > step.maxDim) {
+        if (width >= height) {
+          height = Math.round((height * step.maxDim) / width);
+          width = step.maxDim;
+        } else {
+          width = Math.round((width * step.maxDim) / height);
+          height = step.maxDim;
+        }
+      }
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      bestDataUrl = canvas.toDataURL("image/jpeg", step.q);
+      if (bestDataUrl.length <= maxChars) return bestDataUrl;
+    }
+    return bestDataUrl;
+  }
+
   function handleSlipFile(file) {
-    if (!file || !file.type.startsWith("image/")) {
+    if (!file) return;
+    const isImageType = (file.type && file.type.startsWith("image/")) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "");
+    if (!isImageType) {
       showToast("กรุณาเลือกไฟล์รูปภาพสลิปโอนเงินเท่านั้น", "warning");
       return;
     }
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast("ไม่สามารถอ่านไฟล์รูปภาพได้ กรุณาลองเลือกไฟล์ใหม่", "error");
+    };
     reader.onload = (event) => {
       const img = new Image();
+      img.onerror = () => {
+        showToast("รูปแบบรูปภาพไม่รองรับ (เช่น HEIC) กรุณาบันทึกรูปเป็น JPG/PNG แล้วลองใหม่", "warning");
+      };
       img.onload = () => {
-        const canvas = document.createElement("canvas");
-        let width = img.width;
-        let height = img.height;
-        const maxDim = 900;
-        if (width > maxDim || height > maxDim) {
-          if (width > height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
+        uploadedSlipBase64 = compressSlipToCloudSafe(img, 44000);
+
+        if (previewImg) {
+          previewImg.onerror = () => {
+            showToast("แสดงตัวอย่างสลิปไม่สำเร็จ กรุณาลองเลือกรูปใหม่อีกครั้ง", "error");
+          };
+          previewImg.src = uploadedSlipBase64;
         }
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, width, height);
-
-        uploadedSlipBase64 = canvas.toDataURL("image/jpeg", 0.72);
-
-        if (previewImg) previewImg.src = uploadedSlipBase64;
         if (uploadPrompt) uploadPrompt.classList.add("hidden");
         if (uploadPreview) uploadPreview.classList.remove("hidden");
+        if (slipInput) slipInput.value = "";
         showToast("แนบสลิปโอนเงินเรียบร้อยแล้ว", "success");
       };
       img.src = event.target.result;
@@ -4514,9 +4546,9 @@ function renderAdminSlips() {
       <td class="p-3 text-right font-bold text-emerald-700">${p.grandTotal.toLocaleString()} ฿</td>
       <td class="p-3 text-center">
         ${
-          p.slipUrl
-            ? `<button type="button" onclick="openSlipModal('${p.id}')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-xs"><i class="fa-solid fa-image mr-1"></i>ดูสลิป</button>`
-            : '<span class="text-slate-400 italic">ไม่มีรูปสลิป</span>'
+          (p.slipUrl && (p.slipUrl.startsWith("data:image") || p.slipUrl.startsWith("http")))
+            ? `<button type="button" onclick="openSlipModal('${p.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded font-semibold text-xs"><i class="fa-solid fa-image mr-1"></i>ดูสลิป</button>`
+            : `<button type="button" onclick="openSlipModal('${p.id}')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded text-xs"><i class="fa-regular fa-eye mr-1"></i>ตรวจรายการ</button>`
         }
       </td>
       <td class="p-3 text-center">
@@ -4540,7 +4572,22 @@ function openSlipModal(paymentId) {
   const details = document.getElementById("modalSlipDetails");
 
   if (houseInfo) houseInfo.textContent = `บ้านเลขที่ ${p.houseNo} (${p.ownerName}) - ยอดชำระ ${p.grandTotal.toLocaleString()} บาท`;
-  if (slipImg) slipImg.src = p.slipUrl || "https://placehold.co/400x600?text=No+Slip+Image";
+  if (slipImg) {
+    const validSlip = p.slipUrl && (p.slipUrl.startsWith("data:image") || p.slipUrl.startsWith("http"));
+    slipImg.onerror = () => {
+      slipImg.onerror = null;
+      slipImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240"><rect width="100%" height="100%" fill="#f1f5f9"/><text x="50%" y="46%" dominant-baseline="middle" text-anchor="middle" fill="#475569" font-size="16" font-family="sans-serif">ไม่สามารถโหลดรูปสลิปได้</text><text x="50%" y="58%" dominant-baseline="middle" text-anchor="middle" fill="#94a3b8" font-size="12" font-family="sans-serif">(อาจเกิดจากรูปเก่ามีขนาดเกินขีดจำกัด)</text></svg>'
+      );
+    };
+    if (validSlip) {
+      slipImg.src = p.slipUrl;
+    } else {
+      slipImg.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240"><rect width="100%" height="100%" fill="#f1f5f9"/><text x="50%" y="48%" dominant-baseline="middle" text-anchor="middle" fill="#64748b" font-size="16" font-family="sans-serif">ไม่มีรูปสลิปแนบมา</text></svg>'
+      );
+    }
+  }
 
   if (details) {
     details.innerHTML = `
@@ -6141,7 +6188,25 @@ async function fetchCloudData(silent = true) {
 
     if (data && data.status === "success") {
       if (Array.isArray(data.payments)) {
-        appState.payments = data.payments.map(normalizeCloudPayment);
+        const localById = new Map((appState.payments || []).map((lp) => [String(lp.id), lp]));
+        const cloudNormalized = data.payments.map((raw) => {
+          const cp = normalizeCloudPayment(raw);
+          const localMatch = localById.get(String(cp.id));
+          const hasValidCloudSlip = cp.slipUrl && (cp.slipUrl.startsWith("data:image") || cp.slipUrl.startsWith("http"));
+          const hasValidLocalSlip = localMatch && localMatch.slipUrl && (localMatch.slipUrl.startsWith("data:image") || localMatch.slipUrl.startsWith("http"));
+          if (!hasValidCloudSlip && hasValidLocalSlip) {
+            cp.slipUrl = localMatch.slipUrl;
+          }
+          return cp;
+        });
+        // Keep brand-new local payments not yet reflected in cloud (< 30s)
+        const cloudIds = new Set(cloudNormalized.map((p) => String(p.id)));
+        const recentLocal = (appState.payments || []).filter((lp) => {
+          if (cloudIds.has(String(lp.id))) return false;
+          const ts = lp.createdAt ? Date.parse(lp.createdAt) : 0;
+          return ts && (Date.now() - ts) < 30000;
+        });
+        appState.payments = [...recentLocal, ...cloudNormalized];
       }
 
       const recentlyEditedHouses = (Date.now() - (appState.lastHouseEditAt || 0)) < 20000;
